@@ -1,6 +1,9 @@
 local Util = require("lazydev.util")
 local Workspace = require("lazydev.workspace")
 
+---@diagnostic disable-next-line:deprecated
+local uri_to_fname = (vim.uri and vim.uri.to_fname) and vim.uri.to_fname or vim.uri_to_fname
+
 local M = {}
 M.attached = {} ---@type table<number,boolean>
 M.supported_clients = { "lua_ls", "emmylua_ls" }

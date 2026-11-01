@@ -237,12 +237,12 @@ function M:get_settings(client)
       },
     })
   elseif
-    M.is_special(self.root)
-    or not (
-      vim.uv.fs_stat(self.root .. "/.emmyrc.json")
-      or vim.uv.fs_stat(self.root .. "/.emmyrc.lua")
-      or vim.uv.fs_stat(self.root .. "/.luarc.json")
-    )
+      M.is_special(self.root)
+      or not (
+        vim.uv.fs_stat(self.root .. "/.emmyrc.json")
+        or vim.uv.fs_stat(self.root .. "/.emmyrc.lua")
+        or vim.uv.fs_stat(self.root .. "/.luarc.json")
+      )
   then
     -- Don't let our LuaJIT default override a project config.
     if config["runtime.version"] == nil then
@@ -299,8 +299,8 @@ function M:debug(opts)
   local client = self:client()
   local section = client and M.config_section(client)
   local rc = section == "Lua"
-    and not M.is_special(self.root)
-    and vim.fs.find(".luarc.json", { upward = true, path = self.root })[1]
+      and not M.is_special(self.root)
+      and vim.fs.find(".luarc.json", { upward = true, path = self.root })[1]
   if rc then
     Util.warn("Found `.luarc.json` in workspace. This may break **lazydev.nvim**\n- `" .. rc .. "`")
   end
