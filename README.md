@@ -1,8 +1,8 @@
 # 💻 `lazydev.nvim`
 
-**lazydev.nvim** is a plugin that properly configures [LuaLS](https://luals.github.io/)
-for editing your **Neovim** config by lazily updating your
-workspace libraries.
+**lazydev.nvim** configures [LuaLS](https://luals.github.io/) (`lua_ls`) and
+[EmmyLua Analyzer](https://github.com/EmmyLuaLs/emmylua-analyzer-rust) (`emmylua_ls`)
+for editing your **Neovim** config by lazily updating your workspace libraries.
 
 ## ✨ Features
 
@@ -10,9 +10,10 @@ workspace libraries.
   in open Neovim files will be loaded.
 - no longer needed to configure what plugin sources you want
   to have enabled for a certain project
-- load third-party addons from [LLS-Addons](https://github.com/LuaLS/LLS-Addons)
+- load third-party type definitions, including libraries from [LuaCATS](https://github.com/LuaCATS)
 - will update your workspace libraries for:
   - **require** statements: `require("nvim-treesitter")`
+  - **LazyDev comments**: `-- lazydev: nvim-treesitter`
   - **module annotations**: `---@module "nvim-treesitter"`
 - [nvim-cmp](https://github.com/hrsh7th/nvim-cmp), [blink.cmp](https://github.com/Saghen/blink.cmp) and [nvim_coq](https://github.com/ms-jpq/coq_nvim) completion source for the above
 
@@ -48,8 +49,10 @@ return {
     opts = {
       library = {
         -- See the configuration section for more details
-        -- Load luvit types when the `vim.uv` word is found
-        { path = "${3rd}/luv/library", words = { "vim%.uv" } },
+        -- Load LuaLS's bundled luv types when `vim.uv` is found (Neovim < 0.12).
+        { path = "${lua_ls}/luv/library", words = { "vim%.uv" } },
+        -- Load nvim-lspconfig's generated types for `lspconfig.settings.*` annotations.
+        { path = "nvim-lspconfig/lua/lspconfig/types/lsp", words = { "lspconfig%.settings%." } },
       },
     },
   },
@@ -59,7 +62,7 @@ return {
       opts.sources = opts.sources or {}
       table.insert(opts.sources, {
         name = "lazydev",
-        group_index = 0, -- set group index to 0 to skip loading LuaLS completions
+        group_index = 0, -- set group index to 0 to skip loading LSP completions
       })
     end,
   },
@@ -90,6 +93,11 @@ return {
 > You can force enable/disable **lazydev** in certain project folders using [:h 'exrc'](https://neovim.io/doc/user/options.html#'exrc')
 > with `vim.g.lazydev_enabled = true` or `vim.g.lazydev_enabled = false`
 
+Use `${lua_ls}/…` for libraries bundled with LuaLS. `${3rd}/…` still works as
+an alias. LazyDev ignores both prefixes for `emmylua_ls` and skips the bundled
+`luv/library` on Neovim 0.12+, which ships its own `vim.uv` types. For EmmyLua,
+use regular paths to external stubs; it does not bundle these addons.
+
 Examples:
 
 ```lua
@@ -104,8 +112,8 @@ Examples:
       -- Or relative, which means they will be resolved from the plugin dir.
       "lazy.nvim",
       -- It can also be a table with trigger words / mods
-      -- Only load luvit types when the `vim.uv` word is found
-      { path = "${3rd}/luv/library", words = { "vim%.uv" } },
+      -- Load LuaLS's bundled luv types when `vim.uv` is found (Neovim < 0.12).
+      { path = "${lua_ls}/luv/library", words = { "vim%.uv" } },
       -- always load the LazyVim library
       "LazyVim",
       -- Only load the lazyvim library when the `LazyVim` global is found
@@ -130,6 +138,32 @@ Examples:
 },
 ```
 
+To add Busted and luassert types with either language server, install the LuaCATS
+stubs with lazy.nvim and let LazyDev add them when it finds `describe` or `assert`:
+
+```lua
+return {
+  { "LuaCATS/busted", lazy = true },
+  { "LuaCATS/luassert", lazy = true },
+  {
+    "folke/lazydev.nvim",
+    opts = function(_, opts)
+      opts.library = opts.library or {}
+      vim.list_extend(opts.library, {
+        { path = "luassert/library", words = { "assert" } },
+        { path = "busted/library", words = { "describe" } },
+      })
+    end,
+  },
+}
+```
+
+Use `-- lazydev: module.name` to add a library without a runtime `require`
+or a language-server annotation. Quotes are optional, and extra dashes and
+whitespace are accepted. LazyDev resolves a **module name**, not a plugin name.
+For stubs that aren’t discoverable as Lua modules, map the name with `mods`,
+for example `{ path = "luassert/library", mods = { "luassert" } }`.
+
 Default settings:
 
 ```lua
@@ -140,7 +174,7 @@ local defaults = {
   runtime = vim.env.VIMRUNTIME --[[@as string]],
   library = {}, ---@type lazydev.Library.spec[]
   integrations = {
-    -- Fixes lspconfig's workspace management for LuaLS
+    -- Reuse the workspace for LuaLS and EmmyLua library files.
     -- Only create a new workspace if the buffer is not part
     -- of an existing workspace or one of its libraries
     lspconfig = true,
@@ -160,7 +194,9 @@ local defaults = {
 
 ## 🚀 Usage
 
-Just install the plugin and start editing your Lua files.
+Install and enable either `lua_ls` or `emmylua_ls` and start editing Lua files.
+LazyDev sets the workspace libraries for the attached server; no manual
+`workspace.library` configuration is needed for LazyDev's libraries.
 
 If you don't use [nvim-lspconfig](https://github.com/neovim/nvim-lspconfig),
 then you can use `require('lazydev').find_workspace(buf?)` to check if the buffer
@@ -171,4 +207,4 @@ The `:LazyDev` command:
 - `:LazyDev` or `:LazyDev debug` will show a notification with the **lazydev**
   settings for the current buffer.
 - `:LazyDev lsp`: will show a notification with the settings for
-  **any** attached LSP servers. Not limited to **LuaLS**.
+  **any** attached LSP servers.

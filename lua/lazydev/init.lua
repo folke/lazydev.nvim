@@ -10,10 +10,11 @@ end
 --- * part of the workspace libraries
 --- Returns the workspace root if found
 ---@param buf? integer
-function M.find_workspace(buf)
+---@param client_name? string
+function M.find_workspace(buf, client_name)
   local fname = vim.api.nvim_buf_get_name(buf or 0)
   local Workspace = require("lazydev.workspace")
-  local ws = Workspace.find({ path = fname })
+  local ws = Workspace.find({ path = fname, client_name = client_name })
   return ws and ws:root_dir() or nil
 end
 

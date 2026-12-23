@@ -7,11 +7,13 @@ local M = {}
 M.commands = {
   debug = function()
     local buf = vim.api.nvim_get_current_buf()
-    local ws = Workspace.find({ buf = buf })
-    if not ws then
-      return Util.warn("No **LuaLS** workspace found.\nUse `:LazyDev lsp` to see settings of attached LSP clients.")
+    local workspaces = Workspace.for_buf(buf)
+    if #workspaces == 0 then
+      return Util.warn("No **LazyDev** workspace found.\nUse `:LazyDev lsp` to see settings of attached LSP clients.")
     end
-    ws:debug({ details = true })
+    for _, ws in ipairs(workspaces) do
+      ws:debug({ details = true })
+    end
   end,
   lsp = function()
     local clients = Util.get_clients({ bufnr = 0 })

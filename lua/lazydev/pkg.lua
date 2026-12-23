@@ -8,6 +8,8 @@ M.PAT_REQUIRE_BEFORE = M.PAT_REQUIRE_BASE .. "$"
 M.PAT_MODULE = M.PAT_MODULE_BASE .. "[\"']"
 M.PAT_REQUIRE = M.PAT_REQUIRE_BASE .. "[\"']"
 
+local directive_pattern = "^%s*%-%-+%s*lazydev%s*:%s*(.*)$"
+
 local is_lazy = type(package.loaded.lazy) == "table"
 M.resolved = {} ---@type table<string, { root:string, target:string }|false>
 
@@ -163,24 +165,39 @@ function M.topmods(fn)
   end
 end
 
---- Get the module name from a line,
---- either `---@module "modname"` or `require "modname"`
+--- Get the module name from a LazyDev directive, `@module`, or `require`.
 ---@param line string
 ---@param opts? {before?:boolean}
 ---@return string?, boolean? forward_slash
 function M.get_module(line, opts)
-  local patterns = opts and opts.before and {
-    M.PAT_MODULE_BEFORE,
-    M.PAT_REQUIRE_BEFORE,
-  } or {
-    M.PAT_MODULE,
-    M.PAT_REQUIRE,
-  }
-  for _, pat in ipairs(patterns) do
-    local match = line:match(pat)
-    if match then
-      return match:gsub("/", "."), match:find("/", 1, true)
+  local before = opts and opts.before
+  local name
+  local directive = line:match(directive_pattern)
+  if directive then
+    if before then
+      name = directive:match("^[\"']?([%w%.%-_/]*)$")
+    else
+      local _, quoted = directive:match("^([\"'])([%w%.%-_/]+)%1%s*$")
+      name = quoted or directive:match("^([%w%.%-_/]+)%s*$")
     end
+  end
+  if not name then
+    local patterns = before and {
+      M.PAT_MODULE_BEFORE,
+      M.PAT_REQUIRE_BEFORE,
+    } or {
+      M.PAT_MODULE,
+      M.PAT_REQUIRE,
+    }
+    for _, pat in ipairs(patterns) do
+      name = line:match(pat)
+      if name then
+        break
+      end
+    end
+  end
+  if name then
+    return name:gsub("/", "."), name:find("/", 1, true) ~= nil
   end
 end
 

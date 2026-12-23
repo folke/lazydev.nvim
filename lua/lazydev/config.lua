@@ -8,7 +8,7 @@ local defaults = {
   runtime = vim.env.VIMRUNTIME --[[@as string]],
   library = {}, ---@type lazydev.Library.spec[]
   integrations = {
-    -- Fixes vim.lsp.config workspace management for LuaLS
+    -- Reuse the workspace for LuaLS and EmmyLua library files.
     -- Only create a new workspace if the buffer is not part
     -- of an existing workspace or one of its libraries.
     -- Only works on Neovim 0.11+.

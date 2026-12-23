@@ -8,7 +8,7 @@ function M.setup()
     if vim.lsp.is_enabled(server) then
       vim.lsp.config(server, {
         root_dir = function(bufnr, on_dir)
-          on_dir(require("lazydev").find_workspace(bufnr))
+          on_dir(require("lazydev").find_workspace(bufnr, server))
         end,
       })
     end

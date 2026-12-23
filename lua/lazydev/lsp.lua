@@ -1,14 +1,9 @@
+local Util = require("lazydev.util")
 local Workspace = require("lazydev.workspace")
 
 local M = {}
-M.attached = {} ---@type table<number,number>
-M.did_global_handler = false
+M.attached = {} ---@type table<number,boolean>
 M.supported_clients = { "lua_ls", "emmylua_ls" }
-
----@param client? vim.lsp.Client
-function M.assert(client)
-  assert(M.supports(client), "lazydev: Not a lua_ls client??")
-end
 
 ---@param client? vim.lsp.Client
 function M.supports(client)
@@ -21,81 +16,55 @@ function M.attach(client)
     return
   end
 
-  M.assert(client)
+  M.attached[client.id] = true
 
-  M.attached[client.id] = client.id
-
-  -- lspconfig uses the same empty table for all clients.
-  -- We need to make sure that each client has its own handlers table.
-  client.handlers = vim.tbl_extend("force", {}, client.handlers or {})
-
-  if vim.fn.has("nvim-0.10") == 0 then
-    if M.did_global_handler then
-      return
-    end
-    M.did_global_handler = true
-    local orig = vim.lsp.handlers["workspace/configuration"]
-    vim.lsp.handlers["workspace/configuration"] = function(err, params, ctx, cfg)
-      if M.attached[ctx.client_id] then
-        return M.on_workspace_configuration(err, params, ctx, cfg)
-      end
-      return orig(err, params, ctx, cfg)
-    end
-  else
-    client.handlers["workspace/configuration"] = M.on_workspace_configuration
-  end
+  -- lspconfig can share a handlers table between clients.
+  client.handlers = vim.tbl_extend("force", {}, client.handlers or {}, {
+    ["workspace/configuration"] = M.on_workspace_configuration,
+  })
 end
 
 ---@param params lsp.ConfigurationParams
-function M.on_workspace_configuration(err, params, ctx, cfg)
+function M.on_workspace_configuration(_, params, ctx)
   local client = vim.lsp.get_client_by_id(ctx.client_id)
-  M.assert(client)
-  if not client or not params.items or #params.items == 0 then
-    return {}
-  end
-
-  -- fallback scope
-  if #(client.workspace_folders or {}) > 0 and not params.items[1].scopeUri then
+  if not client or not params.items then
     return {}
   end
 
   local response = {}
+  local section = Workspace.config_section(client)
   for _, item in ipairs(params.items) do
-    if item.section then
-      local settings = client.settings
-      if item.section == "Lua" then
-        local ws = item.scopeUri and Workspace.get(client, vim.uri_to_fname(item.scopeUri)) or Workspace.single(client)
+    local settings = client.settings or vim.empty_dict()
+    local name = item.section
+    local keys = name and vim.split(name, ".", { plain = true })
+    if not name or name == "" or keys[1] == section then
+      local path = item.scopeUri and item.scopeUri:match("^file:") and Util.uri_to_fname(item.scopeUri) or nil
+      local root = Workspace.get_root(client, path)
+      -- LuaLS also asks for unscoped settings for files outside its workspaces.
+      -- Keep the LazyDev configuration scoped to the workspace in that case.
+      if item.scopeUri or section ~= "Lua" or root == Workspace.SINGLE then
+        local ws = Workspace.get(client, root)
         if ws:enabled() then
-          settings = ws.settings
+          settings = ws:get_settings(client)
         end
       end
-
-      local keys = vim.split(item.section, ".", { plain = true }) --- @type string[]
-      local value = vim.tbl_get(settings or {}, unpack(keys))
-      -- For empty sections with no explicit '' key, return settings as is
-      if value == nil and item.section == "" then
-        value = settings
-      end
-      if value == nil then
-        value = vim.NIL
-      end
-      table.insert(response, value)
     end
+    local value = keys and vim.tbl_get(settings, unpack(keys))
+    if value == nil and (not name or name == "") then
+      value = settings
+    end
+    table.insert(response, value == nil and vim.NIL or value)
   end
   return response
 end
 
 ---@param client vim.lsp.Client
 function M.update(client)
-  M.assert(client)
+  local params = { settings = client.name == "lua_ls" and { Lua = vim.empty_dict() } or vim.NIL }
   if vim.fn.has("nvim-0.11") == 1 then
-    client:notify("workspace/didChangeConfiguration", {
-      settings = { Lua = {} },
-    })
+    client:notify("workspace/didChangeConfiguration", params)
   else
-    client.notify("workspace/didChangeConfiguration", {
-      settings = { Lua = {} },
-    })
+    client.notify("workspace/didChangeConfiguration", params)
   end
 end
 

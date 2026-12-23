@@ -28,16 +28,12 @@ function M.setup()
 
   local group = vim.api.nvim_create_augroup("lazydev", { clear = true })
 
-  vim.api.nvim_create_autocmd({ "LspAttach", "LspDetach" }, {
+  vim.api.nvim_create_autocmd("LspAttach", {
     group = group,
     callback = function(ev)
       local client = vim.lsp.get_client_by_id(ev.data.client_id)
       if client and Lsp.supports(client) then
-        if ev.event == "LspAttach" then
-          M.on_attach(client, ev.buf)
-        else
-          M.attached[ev.buf] = nil
-        end
+        M.on_attach(client, ev.buf)
       end
     end,
   })
@@ -53,7 +49,7 @@ function M.setup()
   M.update()
 end
 
---- Gets all LuaLS clients that are enabled
+--- Gets all supported Lua language server clients
 ---@return vim.lsp.Client[]
 function M.get_clients()
   local ret = Util.get_clients()
@@ -65,29 +61,29 @@ end
 --- Attach to the buffer
 ---@param client vim.lsp.Client
 function M.on_attach(client, buf)
-  local root = Workspace.get_root(client, buf)
-  if not Config.is_enabled(root) then
+  local root = Workspace.get_root(client, vim.api.nvim_buf_get_name(buf))
+  local ws = Workspace.get(client, root)
+  if not ws:enabled() then
     return
   end
-  if M.attached[buf] then
-    return
+  Lsp.attach(client)
+  if not M.attached[buf] then
+    M.attached[buf] = buf
+    vim.api.nvim_buf_attach(buf, false, {
+      on_lines = function(_, b, _, first, _, last)
+        M.on_lines(b, first, last)
+      end,
+      on_detach = function()
+        M.attached[buf] = nil
+      end,
+      on_reload = function()
+        M.on_lines(buf, 0, vim.api.nvim_buf_line_count(buf))
+      end,
+    })
   end
-  M.attached[buf] = buf
-  -- Attach to buffer events
-  vim.api.nvim_buf_attach(buf, false, {
-    on_lines = function(_, b, _, first, _, last)
-      M.on_lines(b, first, last)
-    end,
-    on_detach = function()
-      M.attached[buf] = nil
-    end,
-    on_reload = function()
-      M.on_lines(buf, 0, vim.api.nvim_buf_line_count(buf))
-    end,
-  })
-  -- Trigger initial scan
-  M.on_lines(buf, 0, vim.api.nvim_buf_line_count(buf))
-  M.on_file(buf)
+  -- Scan for this client even when another server is already attached.
+  M.on_lines(buf, 0, vim.api.nvim_buf_line_count(buf), { ws })
+  M.on_file(buf, ws)
   M.update()
 end
 
@@ -95,49 +91,54 @@ end
 ---@param buf number
 ---@param first number
 ---@param last number
-function M.on_lines(buf, first, last)
+---@param workspaces? lazydev.Workspace[]
+function M.on_lines(buf, first, last, workspaces)
+  workspaces = workspaces or Workspace.for_buf(buf)
+  if #workspaces == 0 then
+    return
+  end
   local lines = vim.api.nvim_buf_get_lines(buf, first, last, false)
   for _, line in ipairs(lines) do
-    M.on_line(buf, line)
+    M.on_line(workspaces, line)
   end
 end
 
----@param buf number
+---@param workspaces lazydev.Workspace[]
 ---@param line string
-function M.on_line(buf, line)
+function M.on_line(workspaces, line)
   -- Check for words
   for word, paths in pairs(Config.words) do
     if line:find(word) then
-      local ws = Workspace.find({ buf = buf })
-      if not ws then
-        return
+      for _, ws in ipairs(workspaces) do
+        ws:add(paths)
       end
-      ws:add(paths)
     end
   end
   -- Check for modules
   local module = Pkg.get_module(line)
   if module then
-    M.on_mod(buf, module)
+    for _, ws in ipairs(workspaces) do
+      M.on_mod(ws, module)
+    end
   end
 end
 
 --- Check if a module is available and add it to the library
----@param buf number
+---@param ws lazydev.Workspace
 ---@param modname string
-function M.on_mod(buf, modname)
-  local ws = Workspace.find({ buf = buf })
-  if not ws then
-    return
-  end
-
-  -- Check for configured modules
-  if Config.mods[modname] then
-    return ws:add(Config.mods[modname])
+function M.on_mod(ws, modname)
+  -- Check for configured modules. An addon for a different server is not an override.
+  local paths = Config.mods[modname]
+    and vim.tbl_filter(function(path)
+      return ws:accepts(path)
+    end, Config.mods[modname])
+  if paths and #paths > 0 then
+    return ws:add(paths)
   end
 
   -- Check for modules in Neovim plugins
-  local mod = M.modules[modname]
+  local key = ws.root .. "\0" .. modname
+  local mod = M.modules[key]
 
   if mod == nil then
     -- resolve module in order:
@@ -148,7 +149,7 @@ function M.on_mod(buf, modname)
       or vim.loader.find(modname)[1]
       or vim.loader.find(modname, { rtp = false, paths = Pkg.get_unloaded(modname) })[1]
       or false
-    M.modules[modname] = mod
+    M.modules[key] = mod
   end
 
   if mod then
@@ -166,16 +167,17 @@ function M.on_mod(buf, modname)
 end
 
 ---@param buf number
-function M.on_file(buf)
+---@param ws lazydev.Workspace
+function M.on_file(buf, ws)
   -- Check for words
   for file, paths in pairs(Config.files) do
     if file == vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":p:t") then
-      Workspace.find({ buf = buf }):add(paths)
+      ws:add(paths)
     end
   end
 end
 
---- Update LuaLS settings with the current library
+--- Update language server settings with the current library
 function M.update()
   if package.loaded["neodev"] then
     vim.notify_once(
@@ -186,17 +188,8 @@ function M.update()
   for _, client in ipairs(M.get_clients()) do
     local update = false
 
-    ---@param ws lsp.WorkspaceFolder
-    local folders = vim.tbl_map(function(ws)
-      return Workspace.get(client.id, ws.name)
-    end, client.workspace_folders or {})
-
-    if #folders == 0 then
-      folders = { Workspace.single(client) }
-    end
-
-    for _, w in ipairs(folders) do
-      if w:update() then
+    for _, root in ipairs(Workspace.get_roots(client)) do
+      if Workspace.get(client, root):update() then
         update = true
       end
     end

@@ -21,6 +21,7 @@ function M.notify(msg, opts)
 end
 
 M.get_clients = vim.lsp.get_clients or vim.lsp.get_active_clients
+M.uri_to_fname = vim.uri and vim.uri.to_fname or vim.uri_to_fname
 
 ---@param path string
 function M.is_absolute(path)
@@ -36,6 +37,16 @@ function M.norm(path)
     path = path:sub(1, 1):upper() .. path:sub(2)
   end
   return path
+end
+
+---@param path string
+---@return string?
+function M.lua_ls_addon(path)
+  local relative = path:match("^%${lua_ls}/(.*)$") or path:match("^%${3rd}/(.*)$")
+  if relative == "" or path == "${lua_ls}" or path == "${3rd}" then
+    return ""
+  end
+  return relative and M.norm(relative) or nil
 end
 
 ---@param msg string|string[]
